@@ -1,0 +1,59 @@
+{
+  "name": "passr-tui",
+  "version": "0.1.0",
+  "description": "A terminal UI for pass, the standard unix password manager",
+  "keywords": [
+    "pass",
+    "password-store",
+    "passwordstore",
+    "password-manager",
+    "gpg",
+    "tui",
+    "terminal",
+    "cli",
+    "opentui"
+  ],
+  "license": "MIT",
+  "author": "Wes <wes@joedesigns.com>",
+  "type": "module",
+  "bin": {
+    "passr": "bin/passr.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "scripts": {
+    "start": "bun run src/index.tsx",
+    "dev": "bun --hot run src/index.tsx",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "bench": "bash scripts/bench.sh",
+    "build": "bun build src/index.tsx --target=bun --outfile=dist/passr.js --external @opentui/core --minify",
+    "prepack": "bun run typecheck && bun run build"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19",
+    "@opentui/react": "0.4.5",
+    "react": "^19"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@opentui/core": "0.4.5"
+  },
+  "optionalDependencies": {
+    "bun": "^1.3.14"
+  }
+}
