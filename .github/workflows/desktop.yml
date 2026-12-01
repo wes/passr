@@ -15,7 +15,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: desktop-${{ github.ref }}
+  # Per event too, so a push does not cancel a manual run on the same branch.
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
