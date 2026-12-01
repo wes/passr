@@ -48,7 +48,7 @@ jobs:
     env:
       # The team on the Developer ID certificate. Not a secret: it is in
       # every signature the certificate makes.
-      APPLE_TEAM_ID: 288BJX6YHP
+      APPLE_TEAM_ID: ULMVR3KWCR
     steps:
       - uses: actions/checkout@v7
 

@@ -8,7 +8,7 @@
 # packaging still signs, without cutting a release.
 #
 #   PASSR_IDENTITY   the Developer ID, e.g.
-#                    "Developer ID Application: Wes Edling (288BJX6YHP)"
+#                    "Developer ID Application: JOE DESIGNS LLC (ULMVR3KWCR)"
 #
 # Notarization needs one of:
 #   NOTARY_PROFILE   a profile saved with `xcrun notarytool store-credentials`

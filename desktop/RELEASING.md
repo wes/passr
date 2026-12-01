@@ -42,17 +42,22 @@ the signing secrets before tagging.
 
 ## Secrets, once
 
+Releases are signed by JOE DESIGNS LLC (team `ULMVR3KWCR`), pinned in the
+workflow so no other certificate can sign one. Its Developer ID certificate
+runs until 20 December 2027: renew it before then and update the first two
+secrets. The Apple ID has to be a member of that team to notarize.
+
 Four repository secrets (Settings → Secrets and variables → Actions):
 
 | Secret | What |
 | --- | --- |
-| `MACOS_CERTIFICATE` | the "Developer ID Application: Wes Edling (288BJX6YHP)" certificate and its private key, as a base64 `.p12` |
+| `MACOS_CERTIFICATE` | the "Developer ID Application: JOE DESIGNS LLC (ULMVR3KWCR)" certificate and its private key, as a base64 `.p12` |
 | `MACOS_CERTIFICATE_PASSWORD` | the password the `.p12` was exported with |
 | `APPLE_ID` | the Apple ID that notarizes |
 | `APPLE_APP_PASSWORD` | an app-specific password for it, from [account.apple.com](https://account.apple.com) → Sign-In and Security → App-Specific Passwords |
 
 To export the certificate: in Keychain Access, under **My Certificates**,
-right-click "Developer ID Application: Wes Edling (288BJX6YHP)", choose
+right-click "Developer ID Application: JOE DESIGNS LLC (ULMVR3KWCR)", choose
 **Export**, and save it as a `.p12` with a password. Keychain Access names it
 `Certificates.p12`; with it on the Desktop:
 
@@ -75,14 +80,14 @@ shell history.)
 ## On a Mac, without GitHub
 
 ```sh
-PASSR_IDENTITY="Developer ID Application: Wes Edling (288BJX6YHP)" \
+PASSR_IDENTITY="Developer ID Application: JOE DESIGNS LLC (ULMVR3KWCR)" \
 NOTARY_PROFILE=passr \
     scripts/package.sh
 ```
 
 builds the same signed, notarized `target/passr-<version>.dmg` locally, given
 a notarization profile saved once with
-`xcrun notarytool store-credentials passr --apple-id <you> --team-id 288BJX6YHP`.
+`xcrun notarytool store-credentials passr --apple-id <you> --team-id ULMVR3KWCR`.
 `--no-notarize` stops before Apple, and `PASSR_IDENTITY=-` signs ad hoc, for a
 dry run of the packaging with no certificate at all.
 
