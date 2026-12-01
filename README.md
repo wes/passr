@@ -6,6 +6,8 @@ passr is a front end and nothing more. It stores nothing, caches nothing on disk
 
 Want it in the browser too? See **[passr for Chrome](https://github.com/wes/passr-chrome)**, the companion extension that fills logins from the same store.
 
+Prefer a window to a terminal? **[passr for Mac](desktop/)** is a native app over the same store, built with Rust and GPUI. [Download it](https://github.com/wes/passr/releases/latest/download/passr.dmg).
+
 ## Features
 
 - **Fast fuzzy search** across the whole store, grouped by folder.
