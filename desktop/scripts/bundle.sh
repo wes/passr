@@ -22,17 +22,22 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)
 [ -n "$version" ] || { echo "bundle.sh: no version in Cargo.toml" >&2; exit 1; }
 
 if [ "${PASSR_UNIVERSAL:-0}" = "1" ]; then
-	# rustup's cargo, not Homebrew's: a Homebrew Rust earlier on PATH has only
-	# this Mac's target.
-	[ -x "$HOME/.cargo/bin/rustup" ] || {
+	# rustup's toolchain, not whichever cargo is first on PATH: a Homebrew
+	# Rust has only this Mac's target. rustup itself may be in ~/.cargo/bin
+	# (the rustup.rs installer) or only on PATH (Homebrew's rustup, which is
+	# what GitHub's macOS runners have), and `rustup run` builds with its own
+	# cargo and rustc either way.
+	[ -x "$HOME/.cargo/bin/rustup" ] && export PATH="$HOME/.cargo/bin:$PATH"
+	command -v rustup >/dev/null || {
 		echo "bundle.sh: a universal build needs rustup (https://rustup.rs)." >&2
 		exit 1
 	}
-	export PATH="$HOME/.cargo/bin:$PATH"
-	rustup --quiet target add aarch64-apple-darwin x86_64-apple-darwin
+	toolchain=${PASSR_TOOLCHAIN:-stable}
+	rustup --quiet target add --toolchain "$toolchain" aarch64-apple-darwin x86_64-apple-darwin
 
 	for target in aarch64-apple-darwin x86_64-apple-darwin; do
-		cargo build --release --target "$target" --manifest-path "$root/Cargo.toml"
+		rustup run "$toolchain" cargo build --release --target "$target" \
+			--manifest-path "$root/Cargo.toml"
 	done
 	binary=$(mktemp -d)/passr
 	lipo -create -output "$binary" \
