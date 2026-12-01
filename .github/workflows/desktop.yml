@@ -1,0 +1,153 @@
+# The Mac app in desktop/: checked on every change to it, and released when a
+# desktop-v<version> tag is pushed. See desktop/RELEASING.md.
+name: Desktop
+
+on:
+  push:
+    branches: [master]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    # Tag pushes ignore the path filter, so every desktop-v* tag releases.
+    tags: ["desktop-v*"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  # Builds the signed, notarized disk image and attaches it to the run
+  # without publishing anything: a way to try the release on its own.
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  check:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  release:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/desktop-v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      # The team on the Developer ID certificate. Not a secret: it is in
+      # every signature the certificate makes.
+      APPLE_TEAM_ID: 288BJX6YHP
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: universal
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' desktop/Cargo.toml | head -1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # A tag that disagrees with Cargo.toml would publish an app that
+          # reports one version under a release named for another.
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "desktop-v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match desktop/Cargo.toml ($version)."
+            exit 1
+          fi
+
+      - name: Import the signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE" ] || [ -z "$MACOS_CERTIFICATE_PASSWORD" ]; then
+            echo "::error::MACOS_CERTIFICATE and MACOS_CERTIFICATE_PASSWORD are not set. See desktop/RELEASING.md."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/certificate.p12"
+
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | grep -o "\"Developer ID Application: [^\"]*($APPLE_TEAM_ID)\"" | head -1 | tr -d '"')
+          if [ -z "$identity" ]; then
+            echo "::error::The certificate is not a Developer ID Application for team $APPLE_TEAM_ID."
+            exit 1
+          fi
+          echo "PASSR_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Build, sign and notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: desktop/scripts/package.sh
+
+      - name: Check it the way a downloader's Mac will
+        run: |
+          dmg="desktop/target/passr-${{ steps.version.outputs.version }}.dmg"
+          spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+          # The same image a second time under a name that never changes, so
+          # releases/latest/download/passr.dmg is always the newest build.
+          cp "$dmg" desktop/target/passr.dmg
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The "## <version>" section of the changelog, if there is one.
+          notes=$(awk -v v="## $VERSION" '$0 == v { on = 1; next } on && /^## / { exit } on' desktop/CHANGELOG.md)
+          if [ -z "$(echo "$notes" | tr -d '[:space:]')" ]; then
+            notes="passr for Mac $VERSION."
+          fi
+          printf '%s\n' "$notes" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" \
+            "desktop/target/passr-$VERSION.dmg" \
+            desktop/target/passr.dmg \
+            --title "passr for Mac $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --verify-tag \
+            --latest
+
+      - name: Keep the disk image with the run
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: passr-${{ steps.version.outputs.version }}
+          path: desktop/target/passr-${{ steps.version.outputs.version }}.dmg
+          retention-days: 14
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          [ -z "${KEYCHAIN:-}" ] || security delete-keychain "$KEYCHAIN" || true
