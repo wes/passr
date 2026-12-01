@@ -73,6 +73,28 @@ jobs:
             exit 1
           fi
 
+      # Apple only says "invalid credentials", and only after the build. Check
+      # the shape of what notarization will be given first, without printing it.
+      - name: Check the notarization secrets
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          ok=1
+          if [ -z "$APPLE_ID" ]; then
+            echo "::error::APPLE_ID is empty."; ok=0
+          elif [ "$APPLE_ID" = "$APPLE_TEAM_ID" ]; then
+            echo "::error::APPLE_ID is the team ID. It should be the Apple ID's email address."; ok=0
+          elif [[ "$APPLE_ID" != *@*.* ]]; then
+            echo "::error::APPLE_ID is not an email address. It should be the Apple ID that signs in to developer.apple.com."; ok=0
+          fi
+          if [ -z "$APPLE_APP_PASSWORD" ]; then
+            echo "::error::APPLE_APP_PASSWORD is empty."; ok=0
+          elif [[ ! "$APPLE_APP_PASSWORD" =~ ^[a-z]{4}-[a-z]{4}-[a-z]{4}-[a-z]{4}$ ]]; then
+            echo "::error::APPLE_APP_PASSWORD does not look like an app-specific password (four groups of four lowercase letters, joined by hyphens). Make one at account.apple.com → Sign-In and Security → App-Specific Passwords."; ok=0
+          fi
+          [ "$ok" = 1 ]
+
       - name: Import the signing certificate
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
