@@ -53,15 +53,21 @@ Four repository secrets (Settings → Secrets and variables → Actions):
 
 To export the certificate: in Keychain Access, under **My Certificates**,
 right-click "Developer ID Application: Wes Edling (288BJX6YHP)", choose
-**Export**, save it as a `.p12` with a password, then:
+**Export**, and save it as a `.p12` with a password. Keychain Access names it
+`Certificates.p12`; with it on the Desktop:
 
 ```sh
-base64 -i DeveloperID.p12 | gh secret set MACOS_CERTIFICATE --repo wes/passr
+p12=~/Desktop/Certificates.p12
+test -s "$p12" && base64 -i "$p12" | gh secret set MACOS_CERTIFICATE --repo wes/passr
 gh secret set MACOS_CERTIFICATE_PASSWORD --repo wes/passr
 gh secret set APPLE_ID --repo wes/passr
 gh secret set APPLE_APP_PASSWORD --repo wes/passr
-rm DeveloperID.p12
+rm "$p12"
 ```
+
+The `test -s` matters: if the file isn't where the command looks, `base64`
+fails, the pipe is empty, and `gh` saves an empty secret without complaint.
+The release job then stops at "MACOS_CERTIFICATE … not set".
 
 (`gh secret set` without a value asks for it, so it never lands in your
 shell history.)

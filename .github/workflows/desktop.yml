@@ -25,7 +25,7 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -50,7 +50,7 @@ jobs:
       # every signature the certificate makes.
       APPLE_TEAM_ID: 288BJX6YHP
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -93,13 +93,25 @@ jobs:
             -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$keychain_password" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/certificate.p12"
+
+          # Apple's Developer ID intermediates. A .p12 from Keychain Access
+          # carries the certificate and key but not the chain, and the runner
+          # does not have the original (G1) intermediate, so without these the
+          # identity imports but is never valid. G2 issues certificates made
+          # since 2021; G1 the older ones, and expires on 1 February 2027.
+          for ca in DeveloperIDCA DeveloperIDG2CA; do
+            curl -fsSL "https://www.apple.com/certificateauthority/$ca.cer" -o "$RUNNER_TEMP/$ca.cer"
+            security import "$RUNNER_TEMP/$ca.cer" -k "$keychain"
+          done
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
 
           identity=$(security find-identity -v -p codesigning "$keychain" \
             | grep -o "\"Developer ID Application: [^\"]*($APPLE_TEAM_ID)\"" | head -1 | tr -d '"')
           if [ -z "$identity" ]; then
-            echo "::error::The certificate is not a Developer ID Application for team $APPLE_TEAM_ID."
+            echo "::error::No valid Developer ID Application identity for team $APPLE_TEAM_ID. What was imported:"
+            # Names and validity only: the private key never leaves the keychain.
+            security find-identity -p codesigning "$keychain"
             exit 1
           fi
           echo "PASSR_IDENTITY=$identity" >> "$GITHUB_ENV"
@@ -141,7 +153,7 @@ jobs:
 
       - name: Keep the disk image with the run
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: passr-${{ steps.version.outputs.version }}
           path: desktop/target/passr-${{ steps.version.outputs.version }}.dmg
