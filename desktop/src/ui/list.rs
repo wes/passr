@@ -10,10 +10,10 @@ use gpui_kit::*;
 use crate::app::{Nav, NewItem, Passr};
 use crate::theme::{self, Palette};
 use crate::ui::sidebar::TITLEBAR_HEIGHT;
-use crate::ui::widgets::{self, avatar, drag_region, highlighted, icon};
+use crate::ui::widgets::{self, drag_region, highlighted, icon};
 
 pub const LIST_WIDTH: f32 = 300.;
-const ROW_HEIGHT: f32 = 54.;
+const ROW_HEIGHT: f32 = 36.;
 
 impl Passr {
     pub(crate) fn render_list(
@@ -216,22 +216,6 @@ impl Passr {
                 (p.accent, p.accent, p.text_muted)
             };
 
-            let subtitle: Option<AnyElement> = (!entry.folder.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .min_w_0()
-                    .child(icon("folder", 11., sub_color))
-                    .child(div().truncate().text_color(sub_color).child(highlighted(
-                        &entry.folder,
-                        &row.positions,
-                        sub_hl,
-                        0,
-                    )))
-                    .into_any_element()
-            });
-
             let path = entry.path.clone();
             let hover = p.hover;
             out.push(
@@ -245,35 +229,42 @@ impl Passr {
                             .px(px(10.))
                             .flex()
                             .items_center()
-                            .gap(px(11.))
-                            .rounded(px(9.))
+                            .overflow_hidden()
+                            .rounded(px(7.))
                             .when(selected, |el| {
                                 el.bg(p.selection).text_color(p.selection_text)
                             })
                             .when(!selected, |el| el.hover(move |s| s.bg(hover)))
-                            .child(avatar(&entry.name, 32.))
+                            // One line, path-style: a muted "folder/" then the
+                            // name. The folder gives way first when space runs
+                            // out, so the name stays readable.
+                            .when(!entry.folder.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.))
+                                        .text_color(sub_color)
+                                        .child(highlighted(
+                                            &format!("{}/", entry.folder),
+                                            &row.positions,
+                                            sub_hl,
+                                            0,
+                                        )),
+                                )
+                            })
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(13.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(highlighted(
-                                                &entry.name,
-                                                &row.positions,
-                                                name_hl,
-                                                name_start,
-                                            )),
-                                    )
-                                    .when_some(subtitle, |el, sub| {
-                                        el.child(div().text_size(px(12.)).min_w_0().child(sub))
-                                    }),
+                                    .flex_none()
+                                    .truncate()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(highlighted(
+                                        &entry.name,
+                                        &row.positions,
+                                        name_hl,
+                                        name_start,
+                                    )),
                             ),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {

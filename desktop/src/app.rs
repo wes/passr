@@ -24,6 +24,11 @@ const DECRYPT_DEBOUNCE: Duration = Duration::from_millis(80);
 /// Lock after this long without a key press or click.
 const DEFAULT_AUTO_LOCK: Duration = Duration::from_secs(10 * 60);
 const RECENT_LIMIT: usize = 30;
+/// Don't `git fetch` more often than this when the window keeps activating.
+const FETCH_INTERVAL: Duration = Duration::from_secs(60);
+/// How long after a write to wait before auto-syncing, so a burst of edits
+/// goes up as one sync.
+const AUTO_SYNC_DEBOUNCE: Duration = Duration::from_millis(1500);
 
 actions!(
     passr,
@@ -44,6 +49,7 @@ actions!(
         EditItem,
         RenameItem,
         DeleteItem,
+        SyncNow,
         Lock,
         Quit,
         CloseWindow,
@@ -82,6 +88,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-backspace", DeleteItem, ctx),
         // The search field has focus nearly always; see on_delete_item.
         KeyBinding::new("cmd-backspace", DeleteItem, search),
+        KeyBinding::new("shift-cmd-s", SyncNow, ctx),
         KeyBinding::new("cmd-l", Lock, ctx),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
@@ -151,6 +158,7 @@ pub struct FolderRow {
 pub enum ToastKind {
     Success,
     Info,
+    Error,
 }
 
 pub struct Toast {
@@ -200,6 +208,21 @@ pub struct Passr {
     toast_seq: u64,
     toast_task: Option<Task<()>>,
     clipboard: Option<PendingClip>,
+
+    /// None until checked, or when the store isn't a git repo.
+    pub(crate) git_status: Option<store::GitStatus>,
+    pub(crate) syncing: bool,
+    last_fetch: Option<Instant>,
+    git_task: Option<Task<()>>,
+    sync_task: Option<Task<()>>,
+    /// Sync after every write, unless PASSR_AUTO_SYNC turns it off.
+    auto_sync: bool,
+    auto_sync_task: Option<Task<()>>,
+    /// A write landed while a sync was running; sync again when it's done.
+    pending_auto_sync: bool,
+    /// An auto-sync failure was already announced; don't repeat it on every
+    /// write until one succeeds again.
+    auto_sync_error_shown: bool,
 
     pub(crate) dialog: Option<Dialog>,
 
@@ -268,6 +291,7 @@ impl Passr {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() && this.loaded {
                     this.reload(None, window, cx);
+                    this.refresh_git_status(true, cx);
                 }
             }),
         ];
@@ -310,6 +334,16 @@ impl Passr {
             toast_seq: 0,
             toast_task: None,
             clipboard: None,
+            git_status: None,
+            syncing: false,
+            last_fetch: None,
+            git_task: None,
+            sync_task: None,
+            auto_sync: std::env::var("PASSR_AUTO_SYNC")
+                .map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false" | "no")),
+            auto_sync_task: None,
+            pending_auto_sync: false,
+            auto_sync_error_shown: false,
             dialog: None,
             last_activity: Instant::now(),
             auto_lock,
@@ -327,6 +361,7 @@ impl Passr {
 
     /// List the store, then see whether gpg-agent can already decrypt it.
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_git_status(true, cx);
         let store = self.store.clone();
         self.start_task = Some(cx.spawn_in(window, async move |this, cx| {
             let listed = cx
@@ -380,6 +415,8 @@ impl Passr {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Writes commit through pass, so the ahead count likely moved too.
+        self.refresh_git_status(false, cx);
         let store = self.store.clone();
         self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
             let listed = cx.background_spawn(async move { list_store(&store) }).await;
@@ -859,6 +896,146 @@ impl Passr {
         self.last_activity = Instant::now();
     }
 
+    /* ── git sync ────────────────────────────────────────────── */
+
+    /// Recompute where the store stands against its remote. `fetch` asks the
+    /// remote first (at most once a [`FETCH_INTERVAL`]); without it the
+    /// status is local-only and instant.
+    pub(crate) fn refresh_git_status(&mut self, fetch: bool, cx: &mut Context<Self>) {
+        if !self.store.is_git() {
+            self.git_status = None;
+            return;
+        }
+        let fetch = fetch
+            && self
+                .last_fetch
+                .is_none_or(|at| at.elapsed() >= FETCH_INTERVAL);
+        if fetch {
+            self.last_fetch = Some(Instant::now());
+        }
+        let store = self.store.clone();
+        self.git_task = Some(cx.spawn(async move |this, cx| {
+            let status = cx
+                .background_spawn(async move {
+                    if fetch {
+                        // Offline is fine: show what the last fetch knew.
+                        let _ = store.git_fetch();
+                    }
+                    store.git_status().ok()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.git_status = status;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn on_sync(&mut self, _: &SyncNow, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync(window, cx);
+    }
+
+    /// Pull what the remote has and push what's local, then say what happened.
+    pub(crate) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_impl(true, window, cx);
+    }
+
+    /// After a write settles, sync without saying anything unless it matters.
+    /// pass has already committed, so this is what carries the change up.
+    pub(crate) fn schedule_auto_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.auto_sync || !self.store.is_git() {
+            return;
+        }
+        // Each write restarts the timer, batching a burst into one sync.
+        self.auto_sync_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(AUTO_SYNC_DEBOUNCE).await;
+            this.update_in(cx, |this, window, cx| this.sync_impl(false, window, cx))
+                .ok();
+        }));
+    }
+
+    /// `announce`: a sync the user asked for reports everything; an automatic
+    /// one only speaks when something was pulled or something went wrong.
+    fn sync_impl(&mut self, announce: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lock != LockState::Unlocked {
+            return;
+        }
+        if self.syncing {
+            if !announce {
+                self.pending_auto_sync = true;
+            }
+            return;
+        }
+        if !self.store.is_git() {
+            if announce {
+                self.show_toast(
+                    ToastKind::Info,
+                    "This store isn't a git repository",
+                    None,
+                    cx,
+                );
+            }
+            return;
+        }
+        // Without an upstream a sync can only fail; don't nag about it on
+        // every write. The sidebar already says "No upstream".
+        if !announce && matches!(self.git_status, Some(s) if !s.has_upstream) {
+            return;
+        }
+        self.syncing = true;
+        cx.notify();
+        let store = self.store.clone();
+        self.sync_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let outcome = store.git_sync()?;
+                    let status = store.git_status().ok();
+                    anyhow::Ok((outcome, status))
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.syncing = false;
+                this.last_fetch = Some(Instant::now());
+                match result {
+                    Ok((outcome, status)) => {
+                        this.git_status = status;
+                        this.auto_sync_error_shown = false;
+                        let message = match (outcome.pulled, outcome.pushed) {
+                            (0, 0) => "Already up to date".to_string(),
+                            (0, pushed) => format!("Pushed {}", commits(pushed)),
+                            (pulled, 0) => format!("Pulled {}", commits(pulled)),
+                            (pulled, pushed) => {
+                                format!("Pulled {}, pushed {}", commits(pulled), commits(pushed))
+                            }
+                        };
+                        if announce || outcome.pulled > 0 {
+                            this.show_toast(ToastKind::Success, message, None, cx);
+                        }
+                        // What was pulled may be on screen: reread the store.
+                        let keep = this.selected.clone();
+                        this.reload(keep, window, cx);
+                    }
+                    Err(e) => {
+                        if announce || !this.auto_sync_error_shown {
+                            this.show_toast(ToastKind::Error, e.to_string(), None, cx);
+                        }
+                        if !announce {
+                            this.auto_sync_error_shown = true;
+                        }
+                        this.refresh_git_status(false, cx);
+                    }
+                }
+                if this.pending_auto_sync {
+                    this.pending_auto_sync = false;
+                    this.schedule_auto_sync(window, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /* ── clipboard ───────────────────────────────────────────── */
 
     fn clip_ttl() -> Duration {
@@ -966,6 +1143,7 @@ impl Passr {
         let shown_for = match kind {
             ToastKind::Success => Duration::from_millis(2800),
             ToastKind::Info => Duration::from_millis(3200),
+            ToastKind::Error => Duration::from_millis(5000),
         };
         self.toast = Some(Toast {
             id,
@@ -1201,6 +1379,14 @@ impl Passr {
     }
 }
 
+fn commits(n: usize) -> String {
+    if n == 1 {
+        "1 commit".to_string()
+    } else {
+        format!("{n} commits")
+    }
+}
+
 fn list_store(store: &Store) -> anyhow::Result<Vec<Entry>> {
     if !store::pass_available() {
         anyhow::bail!(
@@ -1243,6 +1429,7 @@ impl Render for Passr {
             .on_action(cx.listener(Self::copy_otp))
             .on_action(cx.listener(Self::toggle_reveal))
             .on_action(cx.listener(Self::open_website))
+            .on_action(cx.listener(Self::on_sync))
             .on_action(cx.listener(Self::lock))
             .on_action(cx.listener(Self::on_new_item))
             .on_action(cx.listener(Self::on_edit_item))

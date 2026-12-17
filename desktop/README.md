@@ -18,6 +18,8 @@ macOS today. GPUI also runs on Linux and Windows; see [Other platforms](#other-p
 - **Unlock with your passphrase.** The lock screen asks for your GPG key's passphrase and hands it straight to gpg; gpg-agent checks it and caches it as usual. If the agent already has it, passr opens without asking. If the agent's cache runs out while you're working, passr locks and asks again rather than failing.
 - **A lock that locks.** `⌘L` forgets every decrypted secret *and* tells gpg-agent to forget your passphrase, so unlocking really asks for it again. passr also locks itself after 10 idle minutes.
 - **Picks up outside changes.** The list reloads whenever the window comes forward, so a `git pull` or a `pass insert` in a terminal shows up.
+- **Git sync, when your store is a repo.** The sidebar shows where you stand against the remote — a check when in step, ↑ and ↓ counts when commits are waiting — and **Sync** (`⇧⌘S`) pulls with rebase and pushes, exactly as `pass git pull --rebase` and `pass git push` would. The counts refresh with a quiet `git fetch` when the window comes forward.
+- **Changes sync themselves.** A moment after you add, edit, rename or delete an item, the commit pass just made goes up automatically (a burst of edits goes as one sync). It stays quiet unless the sync also pulled something down or failed. Set `PASSR_AUTO_SYNC=0` to keep syncing manual.
 - Light and dark appearances that follow the system, and animations that respect Reduce Motion.
 
 ## Requirements

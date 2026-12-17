@@ -1,6 +1,6 @@
 //! The left column: smart lists, the folder tree, and lock.
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
 use gpui_kit::base::{Spring, spring};
@@ -33,24 +33,8 @@ impl Passr {
             .flex()
             .flex_col()
             .gap(px(1.))
-            .child(self.nav_item(
-                "nav-all",
-                "layers",
-                "All Items",
-                Some(total),
-                Nav::All,
-                &p,
-                cx,
-            ))
-            .child(self.nav_item(
-                "nav-recent",
-                "clock",
-                "Recently Modified",
-                None,
-                Nav::Recent,
-                &p,
-                cx,
-            ));
+            .child(self.nav_item("nav-all", "All Items", Some(total), Nav::All, &p, cx))
+            .child(self.nav_item("nav-recent", "Recently Modified", None, Nav::Recent, &p, cx));
 
         if !self.folders.is_empty() {
             nav = nav.child(
@@ -109,11 +93,9 @@ impl Passr {
             .child(self.render_sidebar_footer(&p, window, cx))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn nav_item(
         &self,
         id: &'static str,
-        icon_name: &'static str,
         label: &'static str,
         count: Option<usize>,
         target: Nav,
@@ -133,11 +115,6 @@ impl Passr {
             .cursor_pointer()
             .when(active, |el| el.bg(p.nav_active))
             .when(!active, |el| el.hover(move |s| s.bg(hover)))
-            .child(icon(
-                icon_name,
-                15.,
-                if active { p.accent } else { p.text_muted },
-            ))
             .child(
                 div()
                     .flex_1()
@@ -224,27 +201,18 @@ impl Passr {
             .child(chevron)
             .child(
                 div()
-                    .flex()
                     .flex_1()
                     .min_w_0()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(icon(
-                        if active { "folder-open" } else { "folder" },
-                        14.,
-                        if active { p.accent } else { p.text_muted },
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .font_weight(if active {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .child(name),
-                    ),
+                    .truncate()
+                    // A touch quieter than the smart lists above, so the tree
+                    // reads as secondary.
+                    .text_color(if active { p.text } else { p.text.opacity(0.78) })
+                    .font_weight(if active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .child(name),
             )
             .child(
                 div()
@@ -282,6 +250,7 @@ impl Passr {
             .flex_col()
             .gap(px(6.))
             .children(self.render_clipboard_pill(p, window, cx))
+            .children(self.store.is_git().then(|| self.render_sync_row(p, cx)))
             .child(
                 div()
                     .id("lock-button")
@@ -317,5 +286,93 @@ impl Passr {
                     ))
                     .child(div().truncate().child(self.store.pretty_root())),
             )
+    }
+
+    /// "Sync" with, on the right, where the store stands against its remote:
+    /// a check when in step, counts to push (↑) and pull (↓) otherwise.
+    fn render_sync_row(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let hover = p.hover;
+
+        let state: Option<AnyElement> = if self.syncing {
+            Some(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(p.text_faint)
+                    .child("Syncing…")
+                    .into_any_element(),
+            )
+        } else {
+            match self.git_status {
+                None => None,
+                Some(s) if !s.has_upstream => Some(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(p.text_faint)
+                        .child("No upstream")
+                        .into_any_element(),
+                ),
+                // `dirty` is deliberately not shown: pass commits every
+                // write, and a stray untracked file isn't worth a badge.
+                Some(s) if s.ahead == 0 && s.behind == 0 => {
+                    Some(icon("check", 13., p.success).into_any_element())
+                }
+                Some(s) => {
+                    let mut counts = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(11.5))
+                        .text_color(p.text_muted);
+                    if s.ahead > 0 {
+                        counts = counts.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(1.))
+                                .child(icon("arrow-up", 11., p.accent))
+                                .child(s.ahead.to_string()),
+                        );
+                    }
+                    if s.behind > 0 {
+                        counts = counts.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(1.))
+                                .child(icon("arrow-down", 11., p.warning))
+                                .child(s.behind.to_string()),
+                        );
+                    }
+                    Some(counts.into_any_element())
+                }
+            }
+        };
+
+        let sync_icon = if self.syncing {
+            icon("refresh-cw", 15., p.accent)
+                .with_animation(
+                    "sync-spin",
+                    Animation::new(Duration::from_millis(900)).repeat(),
+                    |el, t| el.with_transformation(Transformation::rotate(radians(t * TAU))),
+                )
+                .into_any_element()
+        } else {
+            icon("refresh-cw", 15., p.text_muted).into_any_element()
+        };
+
+        div()
+            .id("sync-button")
+            .h(px(30.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .rounded(px(7.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(sync_icon)
+            .child(div().flex_1().child("Sync"))
+            .children(state)
+            .on_click(cx.listener(|this, _, window, cx| this.sync(window, cx)))
     }
 }

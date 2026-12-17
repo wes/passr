@@ -490,6 +490,8 @@ impl Passr {
                         this.detail = crate::app::Detail::None;
                     }
                     this.reload(keep, window, cx);
+                    // pass committed the change; carry it up to the remote.
+                    this.schedule_auto_sync(window, cx);
                     this.focus_search(window, cx);
                     this.show_toast(ToastKind::Success, message, None, cx);
                 }

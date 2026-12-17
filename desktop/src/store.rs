@@ -218,6 +218,128 @@ impl Store {
     }
 }
 
+/// Where the store stands relative to its git upstream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GitStatus {
+    /// Local commits the upstream doesn't have.
+    pub ahead: usize,
+    /// Upstream commits we don't have, as of the last fetch.
+    pub behind: usize,
+    /// Uncommitted changes — unusual, since pass commits every write.
+    pub dirty: bool,
+    /// False when the branch has no upstream to compare against.
+    pub has_upstream: bool,
+}
+
+/// What a sync did.
+#[derive(Clone, Copy, Debug)]
+pub struct SyncOutcome {
+    pub pulled: usize,
+    pub pushed: usize,
+}
+
+impl Store {
+    /// Run git in the store, as `pass git` would. Never prompts for
+    /// credentials: with no terminal to ask on, failing beats hanging.
+    fn git(&self, args: &[&str]) -> Result<Output> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&self.root)
+            .args(args)
+            .env("PATH", search_path())
+            .env("TERM", "dumb")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    anyhow!("`git` isn't installed, or isn't on PATH")
+                } else {
+                    anyhow!("couldn't run git: {e}")
+                }
+            })?;
+        Ok(Output {
+            ok: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: strip_ansi(&String::from_utf8_lossy(&out.stderr)),
+        })
+    }
+
+    fn git_ok(&self, args: &[&str]) -> Result<String> {
+        let out = self.git(args)?;
+        if out.ok {
+            Ok(out.stdout)
+        } else {
+            let detail = first_line(&out.stderr)
+                .or_else(|| first_line(&out.stdout))
+                .unwrap_or("git failed");
+            Err(anyhow!(detail.to_string()))
+        }
+    }
+
+    /// Download what the remote has, so [`Store::git_status`] is current.
+    /// Needs the network; callers treat failure as "status may be stale".
+    pub fn git_fetch(&self) -> Result<()> {
+        self.git_ok(&["fetch", "--quiet"]).map(|_| ())
+    }
+
+    /// Where the store stands against its upstream, without touching the
+    /// network: `behind` counts what the last fetch saw.
+    pub fn git_status(&self) -> Result<GitStatus> {
+        let dirty = !self.git_ok(&["status", "--porcelain"])?.trim().is_empty();
+        let counts = self.git(&["rev-list", "--count", "--left-right", "HEAD...@{upstream}"])?;
+        if !counts.ok {
+            // No upstream (or an unborn branch): nothing to compare against.
+            return Ok(GitStatus {
+                dirty,
+                ..Default::default()
+            });
+        }
+        let (ahead, behind) = parse_ahead_behind(&counts.stdout);
+        Ok(GitStatus {
+            ahead,
+            behind,
+            dirty,
+            has_upstream: true,
+        })
+    }
+
+    /// Fetch, rebase onto the upstream if it moved, then push what's local.
+    pub fn git_sync(&self) -> Result<SyncOutcome> {
+        self.git_ok(&["fetch", "--quiet"])?;
+        let before = self.git_status()?;
+        if !before.has_upstream {
+            bail!(
+                "This branch has no upstream. Run `pass git push -u origin HEAD` once, \
+                 then passr can sync."
+            );
+        }
+        if before.behind > 0 {
+            self.git_ok(&["pull", "--rebase", "--autostash", "--quiet"])?;
+        }
+        // A rebase rewrites local commits, so count again before pushing.
+        let after = self.git_status()?;
+        if after.ahead > 0 {
+            self.git_ok(&["push", "--quiet"])?;
+        }
+        Ok(SyncOutcome {
+            pulled: before.behind,
+            pushed: after.ahead,
+        })
+    }
+}
+
+/// `git rev-list --count --left-right HEAD...@{upstream}` prints "A\tB".
+fn parse_ahead_behind(s: &str) -> (usize, usize) {
+    let mut parts = s.split_whitespace();
+    let ahead = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let behind = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    (ahead, behind)
+}
+
 /// Ask gpg-agent to forget every cached passphrase, so the next decrypt
 /// prompts. This is what makes Lock a lock rather than a privacy screen.
 pub fn forget_agent_passphrases() {
@@ -295,11 +417,11 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Entry>) {
     }
 }
 
-/// Order by leaf name, then by folder, ignoring case.
+/// Order by the full path — folder then leaf name — ignoring case, matching
+/// the folder/name rows the list draws.
 pub fn compare_entries(a: &Entry, b: &Entry) -> Ordering {
-    natural_lower(&a.name)
-        .cmp(&natural_lower(&b.name))
-        .then_with(|| natural_lower(&a.folder).cmp(&natural_lower(&b.folder)))
+    natural_lower(&a.path)
+        .cmp(&natural_lower(&b.path))
         .then_with(|| a.path.cmp(&b.path))
 }
 
@@ -439,7 +561,7 @@ mod tests {
         }
         let store = Store::at(&dir);
         let paths: Vec<_> = store.list().unwrap().into_iter().map(|e| e.path).collect();
-        assert_eq!(paths, vec!["web/sub/deep", "email", "web/github"]);
+        assert_eq!(paths, vec!["email", "web/github", "web/sub/deep"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -452,6 +574,81 @@ mod tests {
         assert!(validate_entry_name("dir/").is_some());
         assert!(validate_entry_name("web/github").is_none());
         assert!(validate_entry_name("a.b/c..d").is_none());
+    }
+
+    #[test]
+    fn git_status_and_sync_round_trip() {
+        let base = std::env::temp_dir().join(format!("passr-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let remote = base.join("remote.git");
+        let a = base.join("a");
+        let b = base.join("b");
+        std::fs::create_dir_all(&remote).unwrap();
+
+        let git = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        // Local config, so the machine's global config (a signing key, say)
+        // can't leak into the test.
+        let configure = |dir: &Path| {
+            git(dir, &["config", "user.name", "passr test"]);
+            git(dir, &["config", "user.email", "test@passr.invalid"]);
+            git(dir, &["config", "commit.gpgsign", "false"]);
+        };
+
+        git(&remote, &["init", "--bare", "--initial-branch=main"]);
+        git(&base, &["clone", "remote.git", "a"]);
+        configure(&a);
+        std::fs::write(a.join("one.gpg"), b"x").unwrap();
+        git(&a, &["add", "."]);
+        git(&a, &["commit", "-m", "one"]);
+
+        let store = Store::at(&a);
+        assert!(!store.git_status().unwrap().has_upstream);
+
+        git(&a, &["push", "-u", "origin", "HEAD"]);
+        let s = store.git_status().unwrap();
+        assert_eq!((s.ahead, s.behind, s.has_upstream), (0, 0, true));
+
+        // Another clone pushes, and we commit locally.
+        git(&base, &["clone", "remote.git", "b"]);
+        configure(&b);
+        std::fs::write(b.join("two.gpg"), b"x").unwrap();
+        git(&b, &["add", "."]);
+        git(&b, &["commit", "-m", "two"]);
+        git(&b, &["push"]);
+        std::fs::write(a.join("three.gpg"), b"x").unwrap();
+        git(&a, &["add", "."]);
+        git(&a, &["commit", "-m", "three"]);
+
+        store.git_fetch().unwrap();
+        let s = store.git_status().unwrap();
+        assert_eq!((s.ahead, s.behind), (1, 1));
+
+        let outcome = store.git_sync().unwrap();
+        assert_eq!((outcome.pulled, outcome.pushed), (1, 1));
+        let s = store.git_status().unwrap();
+        assert_eq!((s.ahead, s.behind), (0, 0));
+
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn parses_ahead_behind() {
+        assert_eq!(parse_ahead_behind("2\t1\n"), (2, 1));
+        assert_eq!(parse_ahead_behind("0\t0\n"), (0, 0));
+        assert_eq!(parse_ahead_behind(""), (0, 0));
     }
 
     #[test]

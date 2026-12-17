@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use app::{
     CopyOtp, CopyPassword, CopyUsername, DeleteItem, EditItem, FocusSearch, Lock, NewItem,
-    OpenWebsite, Passr, Quit, RenameItem, ToggleReveal,
+    OpenWebsite, Passr, Quit, RenameItem, SyncNow, ToggleReveal,
 };
 
 // Icons beyond the component library's default set.
@@ -63,6 +63,7 @@ impl AssetSource for Assets {
 fn menus() -> Vec<Menu> {
     vec![
         Menu::new("passr").items([
+            MenuItem::action("Sync Now", SyncNow),
             MenuItem::action("Lock", Lock),
             MenuItem::separator(),
             MenuItem::action("Quit passr", Quit),

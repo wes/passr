@@ -3,6 +3,13 @@
 passr for Mac. Each `## <version>` section becomes that release's notes on
 GitHub.
 
+## 0.2.0
+
+- Git sync in the sidebar: when the store is a git repo, the footer shows where you stand against the remote (a check when in step, ↑/↓ counts when commits are waiting to push or pull), refreshed with a background fetch when the window comes forward. **Sync** — the sidebar row, the passr menu, or `⇧⌘S` — pulls with rebase and pushes, then reports what moved.
+- Changes sync themselves: a moment after an item is added, edited, renamed or deleted, the commit pass made goes up automatically, quietly unless something was pulled down or went wrong. `PASSR_AUTO_SYNC=0` turns this off.
+- A denser item list: one `folder/name` line per item — the folder muted, the name bold, no more avatar tiles — sorted by that full path, so the list reads top to bottom the way it's written.
+- A quieter sidebar: the smart lists and folders lost their icons, and folder names are slightly muted under the lists above them.
+
 ## 0.1.0
 
 The first release: a native Mac app for [`pass`](https://www.passwordstore.org/).

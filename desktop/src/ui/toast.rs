@@ -23,6 +23,7 @@ impl Passr {
         let (icon_name, tint) = match toast.kind {
             ToastKind::Success => ("circle-check", p.success),
             ToastKind::Info => ("info", p.accent),
+            ToastKind::Error => ("circle-alert", p.danger),
         };
         let detail = toast
             .countdown
