@@ -7,6 +7,7 @@ mod secret;
 mod store;
 mod theme;
 mod ui;
+mod update;
 
 use std::borrow::Cow;
 

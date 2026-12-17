@@ -20,6 +20,7 @@ macOS today. GPUI also runs on Linux and Windows; see [Other platforms](#other-p
 - **Picks up outside changes.** The list reloads whenever the window comes forward, so a `git pull` or a `pass insert` in a terminal shows up.
 - **Git sync, when your store is a repo.** The sidebar shows where you stand against the remote — a check when in step, ↑ and ↓ counts when commits are waiting — and **Sync** (`⇧⌘S`) pulls with rebase and pushes, exactly as `pass git pull --rebase` and `pass git push` would. The counts refresh with a quiet `git fetch` when the window comes forward.
 - **Changes sync themselves.** A moment after you add, edit, rename or delete an item, the commit pass just made goes up automatically (a burst of edits goes as one sync). It stays quiet unless the sync also pulled something down or failed. Set `PASSR_AUTO_SYNC=0` to keep syncing manual.
+- **Knows when it's out of date.** The sidebar footer shows the running version, and once a day passr asks GitHub (via the `releases/latest` redirect — no API, nothing sent) whether there's a newer release; if so, an **Update now** button downloads the disk image. Set `PASSR_UPDATE_CHECK=0` to never check.
 - Light and dark appearances that follow the system, and animations that respect Reduce Motion.
 
 ## Requirements

@@ -26,6 +26,8 @@ const DEFAULT_AUTO_LOCK: Duration = Duration::from_secs(10 * 60);
 const RECENT_LIMIT: usize = 30;
 /// Don't `git fetch` more often than this when the window keeps activating.
 const FETCH_INTERVAL: Duration = Duration::from_secs(60);
+/// Ask GitHub about new releases at most this often.
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long after a write to wait before auto-syncing, so a burst of edits
 /// goes up as one sync.
 const AUTO_SYNC_DEBOUNCE: Duration = Duration::from_millis(1500);
@@ -228,6 +230,13 @@ pub struct Passr {
     pub(crate) dialog: Option<Dialog>,
     pub(crate) about_open: bool,
 
+    /// A release newer than this build, when the daily check found one.
+    pub(crate) update_available: Option<SharedString>,
+    /// False when PASSR_UPDATE_CHECK says not to ask GitHub.
+    update_check: bool,
+    last_update_check: Option<Instant>,
+    update_task: Option<Task<()>>,
+
     /// The detail title is being edited in place to rename the entry.
     pub(crate) editing_title: bool,
     pub(crate) title_input: Entity<InputState>,
@@ -313,6 +322,7 @@ impl Passr {
                 if window.is_window_active() && this.loaded {
                     this.reload(None, window, cx);
                     this.refresh_git_status(true, cx);
+                    this.check_for_update(cx);
                 }
             }),
         ];
@@ -367,6 +377,11 @@ impl Passr {
             auto_sync_error_shown: false,
             dialog: None,
             about_open: false,
+            update_available: None,
+            update_check: std::env::var("PASSR_UPDATE_CHECK")
+                .map_or(true, |v| !matches!(v.trim(), "0" | "off" | "false" | "no")),
+            last_update_check: None,
+            update_task: None,
             editing_title: false,
             title_input,
             last_activity: Instant::now(),
@@ -386,6 +401,7 @@ impl Passr {
     /// List the store, then see whether gpg-agent can already decrypt it.
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_git_status(true, cx);
+        self.check_for_update(cx);
         let store = self.store.clone();
         self.start_task = Some(cx.spawn_in(window, async move |this, cx| {
             let listed = cx
@@ -1153,6 +1169,35 @@ impl Passr {
             .ok();
         })
         .detach();
+    }
+
+    /* ── update check ────────────────────────────────────────── */
+
+    /// See whether GitHub has a newer release, at most once a day. Quiet on
+    /// every failure: no update nudge is the worst that happens.
+    pub(crate) fn check_for_update(&mut self, cx: &mut Context<Self>) {
+        if !self.update_check
+            || self
+                .last_update_check
+                .is_some_and(|at| at.elapsed() < UPDATE_CHECK_INTERVAL)
+        {
+            return;
+        }
+        self.last_update_check = Some(Instant::now());
+        self.update_task = Some(cx.spawn(async move |this, cx| {
+            let latest = cx
+                .background_spawn(async { crate::update::latest_version() })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(latest) = latest
+                    && crate::update::is_newer(&latest, crate::update::CURRENT)
+                {
+                    this.update_available = Some(latest.into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
 
     /* ── about ───────────────────────────────────────────────── */

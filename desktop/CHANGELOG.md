@@ -3,6 +3,10 @@
 passr for Mac. Each `## <version>` section becomes that release's notes on
 GitHub.
 
+## 0.4.0
+
+- The sidebar footer now shows the running version, and — after a quiet daily check of GitHub's latest release — an **Update now** button when a newer passr is out, which downloads the new disk image. Set `PASSR_UPDATE_CHECK=0` to never ask GitHub.
+
 ## 0.3.0
 
 - Rename in place: the detail view's title is now the item's `folder/name` on one line — click it, type a new path, and enter renames or moves the entry through `pass mv`. Escape or clicking away cancels. The input matches the title's size and position exactly, so it reads as editing the text where it sits.

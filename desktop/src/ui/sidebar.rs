@@ -286,6 +286,45 @@ impl Passr {
                     ))
                     .child(div().truncate().child(self.store.pretty_root())),
             )
+            .child(self.render_version_row(p, cx))
+    }
+
+    /// The running version, and — when the daily check found a newer release
+    /// on GitHub — a button that downloads it.
+    fn render_version_row(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(11.))
+            .text_color(p.text_faint)
+            .child(format!("passr {}", crate::update::CURRENT))
+            .child(div().flex_1())
+            .when_some(self.update_available.clone(), |el, latest| {
+                el.child(
+                    div()
+                        .id("update-now")
+                        .px(px(7.))
+                        .py(px(2.))
+                        .rounded(px(6.))
+                        .bg(p.accent_soft)
+                        .text_color(p.accent)
+                        .font_weight(FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.8))
+                        .child("Update now")
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(format!(
+                                "Download passr {latest}"
+                            ))
+                            .build(window, cx)
+                        })
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.open_url(crate::update::DOWNLOAD_URL)),
+                        ),
+                )
+            })
     }
 
     /// "Sync" with, on the right, where the store stands against its remote:
