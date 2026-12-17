@@ -184,25 +184,3 @@ pub fn sync(window: &mut Window, cx: &mut App) {
     theme.tokens = gpui_kit::component::ThemeTokens::from(&theme.colors);
     gpui_kit::component::Theme::sync_base(cx);
 }
-
-/// Avatar tile colours, picked from a name's hash so they stay put.
-pub fn avatar_colors(name: &str) -> (Hsla, Hsla) {
-    const PAIRS: &[(u32, u32)] = &[
-        (0x4f8cff, 0x2f5fd6),
-        (0x9b6cff, 0x6b45d9),
-        (0xff7a59, 0xe0503a),
-        (0x2ec4b6, 0x1a9488),
-        (0xffb020, 0xe08a00),
-        (0xff5c8a, 0xd93a6a),
-        (0x45b649, 0x2e8b32),
-        (0x5c6cff, 0x3b46d1),
-        (0x00a8e8, 0x0077b6),
-        (0xc06cff, 0x9140d9),
-    ];
-    let mut h: u32 = 0;
-    for b in name.to_lowercase().bytes() {
-        h = h.wrapping_mul(31).wrapping_add(b as u32);
-    }
-    let (a, b) = PAIRS[(h as usize) % PAIRS.len()];
-    (c(a), c(b))
-}

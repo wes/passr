@@ -189,18 +189,6 @@ pub fn openable_url(value: &str) -> Option<String> {
     None
 }
 
-/// The host of a URL, for display: `https://github.com/login` → `github.com`.
-pub fn display_host(value: &str) -> String {
-    let v = value.trim();
-    let without_scheme = v.split_once("://").map(|(_, rest)| rest).unwrap_or(v);
-    without_scheme
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or(without_scheme)
-        .trim_start_matches("www.")
-        .to_string()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StrengthLevel {
     Empty,
@@ -315,8 +303,6 @@ mod tests {
 
     #[test]
     fn hosts() {
-        assert_eq!(display_host("https://www.github.com/login"), "github.com");
-        assert_eq!(display_host("example.org"), "example.org");
         assert_eq!(openable_url("example.org").unwrap(), "https://example.org");
         assert!(openable_url("not a url").is_none());
     }

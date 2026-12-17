@@ -3,6 +3,13 @@
 passr for Mac. Each `## <version>` section becomes that release's notes on
 GitHub.
 
+## 0.3.0
+
+- Rename in place: the detail view's title is now the item's `folder/name` on one line — click it, type a new path, and enter renames or moves the entry through `pass mv`. Escape or clicking away cancels. The input matches the title's size and position exactly, so it reads as editing the text where it sits.
+- Selecting an item no longer flashes: the loading skeleton is gone, the title lands in its final position immediately, and the card appears once, fully formed — no double render, no layout shift.
+- An About panel (passr menu → About passr) with the version and a link to joedesigns.com.
+- The avatar tiles are gone from the detail view too.
+
 ## 0.2.0
 
 - Git sync in the sidebar: when the store is a git repo, the footer shows where you stand against the remote (a check when in step, ↑/↓ counts when commits are waiting to push or pull), refreshed with a background fetch when the window comes forward. **Sync** — the sidebar row, the passr menu, or `⇧⌘S` — pulls with rebase and pushes, then reports what moved.

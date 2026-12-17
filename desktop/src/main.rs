@@ -15,7 +15,7 @@ use gpui_kit::component::input;
 use gpui_kit::*;
 
 use app::{
-    CopyOtp, CopyPassword, CopyUsername, DeleteItem, EditItem, FocusSearch, Lock, NewItem,
+    About, CopyOtp, CopyPassword, CopyUsername, DeleteItem, EditItem, FocusSearch, Lock, NewItem,
     OpenWebsite, Passr, Quit, RenameItem, SyncNow, ToggleReveal,
 };
 
@@ -63,6 +63,8 @@ impl AssetSource for Assets {
 fn menus() -> Vec<Menu> {
     vec![
         Menu::new("passr").items([
+            MenuItem::action("About passr", About),
+            MenuItem::separator(),
             MenuItem::action("Sync Now", SyncNow),
             MenuItem::action("Lock", Lock),
             MenuItem::separator(),

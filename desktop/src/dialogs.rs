@@ -510,6 +510,113 @@ impl Passr {
 
     /* ── rendering ───────────────────────────────────────────── */
 
+    /// The About panel: the app, its version, and who built it.
+    pub(crate) fn render_about(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.about_open {
+            return None;
+        }
+        let p = theme::palette(cx);
+
+        let panel = div()
+            .id("about-panel")
+            .w(px(300.))
+            .p(px(28.))
+            .rounded(px(16.))
+            .bg(p.dialog)
+            .border_1()
+            .border_color(p.border)
+            .shadow_2xl()
+            .flex()
+            .flex_col()
+            .items_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                // The app mark: the key on its tile, as in the dock.
+                div()
+                    .size(px(64.))
+                    .rounded(px(15.))
+                    .bg(p.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .shadow_md()
+                    .mb(px(14.))
+                    .child(widgets::icon("key-round", 30., gpui_kit::white())),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("passr"),
+            )
+            .child(
+                div()
+                    .mt(px(2.))
+                    .text_size(px(12.))
+                    .text_color(p.text_muted)
+                    .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+            )
+            .child(
+                div()
+                    .mt(px(12.))
+                    .text_size(px(12.5))
+                    .text_color(p.text_muted)
+                    .text_center()
+                    .line_height(rems(1.5))
+                    .child("A native app for pass, the standard unix password manager."),
+            )
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.5))
+                    .child(div().text_color(p.text_muted).child("Built by"))
+                    .child(
+                        div()
+                            .id("about-link")
+                            .text_color(p.accent)
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.75))
+                            .child("joedesigns.com")
+                            .on_click(|_, _, cx| cx.open_url("https://joedesigns.com")),
+                    ),
+            )
+            .with_animation(
+                "about-panel",
+                Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
+                |el, t| el.opacity(t).mt(px((1. - t) * 14.)),
+            );
+
+        Some(
+            div()
+                .id("about-overlay")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.overlay)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.close_about(cx)),
+                )
+                .child(panel)
+                .with_animation(
+                    "about-overlay",
+                    Animation::new(Duration::from_millis(180)).with_easing(ease_in_out),
+                    |el, t| el.opacity(t),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn render_dialog(
         &mut self,
         window: &mut Window,

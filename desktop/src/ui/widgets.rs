@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use crate::generator::{CharClass, char_class};
 use crate::secret::{Strength, StrengthLevel};
-use crate::theme::{self, Palette};
+use crate::theme::Palette;
 
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     svg()
@@ -21,32 +21,6 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
 pub fn mono_font(cx: &App) -> SharedString {
     use gpui_kit::component::ActiveTheme as _;
     cx.theme().mono_font_family.clone()
-}
-
-/// A rounded tile with the entry's initial, coloured from its name.
-pub fn avatar(name: &str, size: f32) -> Div {
-    let (from, to) = theme::avatar_colors(name);
-    let letter = name
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "•".into());
-    div()
-        .size(px(size))
-        .flex_none()
-        .rounded(px(size * 0.28))
-        .bg(linear_gradient(
-            150.,
-            linear_color_stop(from, 0.),
-            linear_color_stop(to, 1.),
-        ))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(gpui_kit::white())
-        .text_size(px(size * 0.44))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(letter)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

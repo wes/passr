@@ -50,6 +50,7 @@ actions!(
         RenameItem,
         DeleteItem,
         SyncNow,
+        About,
         Lock,
         Quit,
         CloseWindow,
@@ -225,6 +226,11 @@ pub struct Passr {
     auto_sync_error_shown: bool,
 
     pub(crate) dialog: Option<Dialog>,
+    pub(crate) about_open: bool,
+
+    /// The detail title is being edited in place to rename the entry.
+    pub(crate) editing_title: bool,
+    pub(crate) title_input: Entity<InputState>,
 
     last_activity: Instant,
     auto_lock: Option<Duration>,
@@ -247,6 +253,7 @@ struct PendingClip {
 impl Passr {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("folder/name"));
         let passphrase = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
@@ -279,6 +286,20 @@ impl Passr {
                         this.load_selected_if_changed(window, cx);
                     }
                     InputEvent::PressEnter { .. } => this.copy_password(&CopyPassword, window, cx),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &title_input,
+                window,
+                |this, _, event, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.commit_title_rename(window, cx),
+                    // Clicking elsewhere abandons the edit rather than
+                    // renaming by surprise.
+                    InputEvent::Blur if this.editing_title => {
+                        this.editing_title = false;
+                        cx.notify();
+                    }
                     _ => {}
                 },
             ),
@@ -345,6 +366,9 @@ impl Passr {
             pending_auto_sync: false,
             auto_sync_error_shown: false,
             dialog: None,
+            about_open: false,
+            editing_title: false,
+            title_input,
             last_activity: Instant::now(),
             auto_lock,
             start_task: None,
@@ -643,6 +667,8 @@ impl Passr {
     }
 
     pub(crate) fn load_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A different entry is coming up; an in-progress rename is moot.
+        self.editing_title = false;
         self.revealed = false;
         self.copied = None;
         self.detail_task = None;
@@ -784,6 +810,7 @@ impl Passr {
         self.otp_task = None;
         self.revealed = false;
         self.dialog = None;
+        self.editing_title = false;
         self.toast = None;
         self.clear_clipboard_now(cx);
         self.lock = LockState::Locked { error: None };
@@ -1036,6 +1063,112 @@ impl Passr {
         }));
     }
 
+    /* ── inline rename ───────────────────────────────────────── */
+
+    /// Turn the detail title into an input holding the full path.
+    pub(crate) fn start_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() || self.lock != LockState::Unlocked {
+            return;
+        }
+        let Some(entry) = self.selected_entry().cloned() else {
+            return;
+        };
+        self.title_input.update(cx, |s, cx| {
+            s.set_value(entry.path.clone(), window, cx);
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
+        self.editing_title = true;
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_title {
+            self.editing_title = false;
+            self.focus_search(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Enter in the title: rename the entry to what was typed, through
+    /// `pass mv`, exactly as the Rename dialog would.
+    pub(crate) fn commit_title_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing_title {
+            return;
+        }
+        let Some(from) = self.selected.clone() else {
+            self.editing_title = false;
+            cx.notify();
+            return;
+        };
+        let to = self.title_input.read(cx).value().trim().to_string();
+        if to == from || to.is_empty() {
+            self.cancel_title_edit(window, cx);
+            return;
+        }
+        // Complaints keep the edit open so the name can be fixed.
+        if let Some(err) = store::validate_entry_name(&to) {
+            self.show_toast(ToastKind::Error, err, None, cx);
+            return;
+        }
+        if self.entries.iter().any(|e| e.path == to) {
+            self.show_toast(ToastKind::Error, format!("{to} already exists"), None, cx);
+            return;
+        }
+        self.editing_title = false;
+        cx.notify();
+
+        let store = self.store.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn({
+                    let (from, to) = (from.clone(), to.clone());
+                    async move { store.rename(&from, &to) }
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => {
+                    this.secrets.remove(&from);
+                    if this.detail.path() == Some(from.as_str()) {
+                        this.detail = Detail::None;
+                    }
+                    // The new name may fall outside the current search or
+                    // folder; widen so the selection can follow it.
+                    if !this.query.is_empty() {
+                        this.query.clear();
+                        this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                    }
+                    if let Nav::Folder(f) = &this.nav
+                        && !to.starts_with(&format!("{f}/"))
+                    {
+                        this.nav = Nav::All;
+                    }
+                    this.reload(Some(to.clone()), window, cx);
+                    this.schedule_auto_sync(window, cx);
+                    this.focus_search(window, cx);
+                    this.show_toast(ToastKind::Success, format!("Renamed to {to}"), None, cx);
+                }
+                Err(e) => this.show_toast(ToastKind::Error, e.to_string(), None, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /* ── about ───────────────────────────────────────────────── */
+
+    pub(crate) fn on_about(&mut self, _: &About, _: &mut Window, cx: &mut Context<Self>) {
+        self.about_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn close_about(&mut self, cx: &mut Context<Self>) {
+        if self.about_open {
+            self.about_open = false;
+            cx.notify();
+        }
+    }
+
     /* ── clipboard ───────────────────────────────────────────── */
 
     fn clip_ttl() -> Duration {
@@ -1246,7 +1379,11 @@ impl Passr {
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() {
+        if self.about_open {
+            self.close_about(cx);
+        } else if self.editing_title {
+            self.cancel_title_edit(window, cx);
+        } else if self.dialog.is_some() {
             self.close_dialog(window, cx);
         } else if !self.query.is_empty() {
             self.clear_search(window, cx);
@@ -1259,6 +1396,10 @@ impl Passr {
 
     /// Enter: unlock on the lock screen, confirm a dialog, or copy the password.
     fn on_confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_title {
+            // The title input's own PressEnter already commits the rename.
+            return;
+        }
         match self.lock {
             LockState::Locked { .. } => self.unlock(window, cx),
             LockState::Unlocked if self.dialog.is_some() => self.submit_dialog(window, cx),
@@ -1430,6 +1571,7 @@ impl Render for Passr {
             .on_action(cx.listener(Self::toggle_reveal))
             .on_action(cx.listener(Self::open_website))
             .on_action(cx.listener(Self::on_sync))
+            .on_action(cx.listener(Self::on_about))
             .on_action(cx.listener(Self::lock))
             .on_action(cx.listener(Self::on_new_item))
             .on_action(cx.listener(Self::on_edit_item))
@@ -1467,6 +1609,7 @@ impl Render for Passr {
             .when(!unlocked, |el| {
                 el.child(self.render_lock_screen(window, cx))
             })
+            .children(self.render_about(window, cx))
             .children(self.render_toast(window, cx))
     }
 }

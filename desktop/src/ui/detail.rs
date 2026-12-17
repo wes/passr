@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::base::{Spring, spring};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -18,7 +19,7 @@ use crate::store::Entry;
 use crate::theme::{self, Palette};
 use crate::ui::list::empty_state;
 use crate::ui::sidebar::TITLEBAR_HEIGHT;
-use crate::ui::widgets::{self, ButtonStyle, avatar, coloured_password, drag_region, icon};
+use crate::ui::widgets::{self, ButtonStyle, coloured_password, drag_region, icon};
 
 impl Passr {
     pub(crate) fn render_detail(
@@ -161,49 +162,7 @@ impl Passr {
             })
             .collect();
 
-        let host = secret
-            .website
-            .as_ref()
-            .map(|w| secret::display_host(&w.value));
-
-        let title = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .mb(px(22.))
-            .child(avatar(&entry.name, 56.).shadow_md())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(entry.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(12.5))
-                            .text_color(p.text_muted)
-                            .child(icon("folder", 12., p.text_faint))
-                            .child(div().truncate().child(if entry.folder.is_empty() {
-                                "Store root".to_string()
-                            } else {
-                                entry.folder.replace('/', " / ")
-                            }))
-                            .when_some(host, |el, host| {
-                                el.child(div().text_color(p.text_faint).child("·"))
-                                    .child(div().truncate().child(host))
-                            }),
-                    ),
-            );
+        let title = self.render_title(entry, p, cx);
 
         let notes = (!secret.notes.is_empty()).then(|| {
             let text = secret.notes.clone();
@@ -278,12 +237,45 @@ impl Passr {
                     })
                     .children(notes)
                     .child(footer)
+                    // One entrance fade when the pane first fills; replaying
+                    // it per entry made every click flash the card.
                     .with_animation(
-                        SharedString::from(format!("detail-in-{}", entry.path)),
+                        "detail-in",
                         Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
                         |el, t| el.opacity(t).mt(px((1. - t) * 8.)),
                     ),
             )
+    }
+
+    /// The item's `folder/name` on one line. Clicking it swaps in an input
+    /// holding the full path — same box, same type size, so it reads as
+    /// editing the title in place; enter renames the entry, escape or
+    /// clicking away abandons it.
+    fn render_title(&self, entry: &Entry, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.editing_title {
+            return title_row()
+                .bg(p.field_hover)
+                .child(
+                    Input::new(&self.title_input)
+                        .appearance(false)
+                        .flex_1()
+                        .h_full()
+                        .p_0()
+                        .text_size(px(22.))
+                        .line_height(px(30.))
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .into_any_element();
+        }
+        let hover = p.hover;
+        title_row()
+            .id("title-rename")
+            .cursor_text()
+            .hover(move |s| s.bg(hover))
+            .children(title_text(entry, p))
+            .tooltip(|window, cx| Tooltip::new("Click to rename or move").build(window, cx))
+            .on_click(cx.listener(|this, _, window, cx| this.start_title_edit(window, cx)))
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -584,6 +576,46 @@ impl Passr {
     }
 }
 
+/// The title's box: identical in the ready view, the inline rename, and
+/// while loading, so switching between them never moves a pixel.
+fn title_row() -> Div {
+    div()
+        .mb(px(22.))
+        .ml(px(-8.))
+        .px(px(8.))
+        .h(px(38.))
+        .rounded(px(8.))
+        .flex()
+        .items_center()
+        .overflow_hidden()
+}
+
+/// `folder/` muted, the name semibold, both at title size.
+fn title_text(entry: &Entry, p: &Palette) -> Vec<AnyElement> {
+    let mut out = Vec::with_capacity(2);
+    if !entry.folder.is_empty() {
+        out.push(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(22.))
+                .text_color(p.text_muted)
+                .child(format!("{}/", entry.folder))
+                .into_any_element(),
+        );
+    }
+    out.push(
+        div()
+            .flex_none()
+            .truncate()
+            .text_size(px(22.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(entry.name.clone())
+            .into_any_element(),
+    );
+    out
+}
+
 /// A copy icon that turns into a checkmark for a moment after copying.
 fn copy_button(
     id: impl Into<ElementId>,
@@ -676,8 +708,10 @@ fn section_heading(text: &str, p: &Palette) -> Div {
         .child(text.to_uppercase())
 }
 
+/// While gpg works: just the title, in exactly the place the ready view
+/// draws it, and nothing else. The card appears once, fully formed, when the
+/// secret arrives — no skeleton to swap out, so nothing shifts.
 fn render_loading(entry: &Entry, waiting: bool, p: &Palette) -> impl IntoElement {
-    let bar = |w: f32, h: f32| div().w(px(w)).h(px(h)).rounded(px(h / 2.)).bg(p.divider);
     div()
         .flex_1()
         .w_full()
@@ -688,69 +722,7 @@ fn render_loading(entry: &Entry, waiting: bool, p: &Palette) -> impl IntoElement
         .flex()
         .flex_col()
         .gap(px(14.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .mb(px(22.))
-                .child(avatar(&entry.name, 56.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .child(
-                            div()
-                                .text_size(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(entry.name.clone()),
-                        )
-                        .child(div().text_size(px(12.5)).text_color(p.text_muted).child(
-                            if entry.folder.is_empty() {
-                                "Store root".to_string()
-                            } else {
-                                entry.folder.replace('/', " / ")
-                            },
-                        )),
-                ),
-        )
-        .child(
-            card(p)
-                .p(px(16.))
-                .gap(px(18.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(bar(60., 8.))
-                        .child(bar(200., 12.)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(bar(70., 8.))
-                        .child(bar(150., 12.)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(bar(50., 8.))
-                        .child(bar(180., 12.)),
-                )
-                .with_animation(
-                    "skeleton-pulse",
-                    Animation::new(Duration::from_millis(1400))
-                        .repeat()
-                        .with_easing(pulsating_between(0.45, 1.)),
-                    |el, t| el.opacity(t),
-                ),
-        )
+        .child(title_row().children(title_text(entry, p)))
         .when(waiting, |el| {
             el.child(
                 div()
